@@ -48,7 +48,9 @@
 
 .app-content {
   display: grid;
-  grid-template-columns: minmax(0, 600px) minmax(0, 600px) minmax(280px, 1fr);
+  /* Tools sit next to the drawing canvas, not after the 3D result */
+  grid-template-columns: minmax(260px, 320px) minmax(0, 600px) minmax(0, 600px);
+  grid-template-areas: "controls canvas viewer";
   gap: 20px;
   max-width: 1600px;
   margin: 0 auto;
@@ -64,6 +66,10 @@
   min-width: 0;
 }
 
+.canvas-section { grid-area: canvas; }
+.viewer-section { grid-area: viewer; }
+.controls-section { grid-area: controls; }
+
 .canvas-section h2,
 .viewer-section h2 {
   font-size: 1.25rem;
@@ -74,6 +80,7 @@
 @media (max-width: 1400px) {
   .app-content {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "canvas" "controls" "viewer";
     max-width: 640px;
   }
 }

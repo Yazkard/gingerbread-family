@@ -36,6 +36,17 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
     const [detailStartIndex, setDetailStartIndex] = useState(0);
     const [backgroundImage, setBackgroundImage] = useState<BackgroundImage | null>(null);
     const [isMoveMode, setIsMoveMode] = useState(false);
+    const [isEraseMode, setIsEraseMode] = useState(false);
+
+    // Move-photo and eraser are exclusive canvas tools.
+    const toggleMoveMode = useCallback((on: boolean) => {
+        setIsMoveMode(on);
+        if (on) setIsEraseMode(false);
+    }, []);
+    const toggleEraseMode = useCallback((on: boolean) => {
+        setIsEraseMode(on);
+        if (on) setIsMoveMode(false);
+    }, []);
 
     const handleUndo = useCallback(() => {
         setStrokes(prev => prev.slice(0, -1));
@@ -194,8 +205,35 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
                         detailStrokeWidth={detailStrokeWidth}
                         backgroundImage={backgroundImage}
                         isMoveMode={isMoveMode}
+                        isEraseMode={isEraseMode}
                         onBackgroundMove={(dx, dy) => {
                             setBackgroundImage(prev => prev ? { ...prev, x: prev.x + dx, y: prev.y + dy } : null);
+                        }}
+                    />
+                </div>
+
+                <div className="controls-section">
+                    <Controls
+                        detailStrokeWidth={detailStrokeWidth}
+                        onDetailStrokeWidthChange={setDetailStrokeWidth}
+                        canPickShape={strokes.length === 0}
+                        onPickShape={(points) => setStrokes([{ points, width: strokeWidth }])}
+                        isEraseMode={isEraseMode}
+                        onEraseModeToggle={toggleEraseMode}
+                        canErase={strokes.length > 1}
+                        onUndo={handleUndo}
+                        canUndo={strokes.length > 0}
+                        onClear={handleClear}
+                        onExport3MF={handleExport3MF}
+                        canExport={currentGeometries.length > 0}
+                        exportIsPrimary={!gameId}
+                        backgroundImage={backgroundImage}
+                        isMoveMode={isMoveMode}
+                        onMoveModeToggle={toggleMoveMode}
+                        onBackgroundUpload={handleBackgroundUpload}
+                        onBackgroundRemove={handleBackgroundRemove}
+                        onBackgroundChange={(updates) => {
+                            setBackgroundImage(prev => prev ? { ...prev, ...updates } : null);
                         }}
                     />
                 </div>
@@ -213,27 +251,6 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
                         onGeometriesReady={(geometries, detailIdx) => {
                             setCurrentGeometries(geometries);
                             setDetailStartIndex(detailIdx);
-                        }}
-                    />
-                </div>
-
-                <div className="controls-section">
-                    <Controls
-                        detailStrokeWidth={detailStrokeWidth}
-                        onDetailStrokeWidthChange={setDetailStrokeWidth}
-                        onUndo={handleUndo}
-                        canUndo={strokes.length > 0}
-                        onClear={handleClear}
-                        onExport3MF={handleExport3MF}
-                        canExport={currentGeometries.length > 0}
-                        exportIsPrimary={!gameId}
-                        backgroundImage={backgroundImage}
-                        isMoveMode={isMoveMode}
-                        onMoveModeToggle={setIsMoveMode}
-                        onBackgroundUpload={handleBackgroundUpload}
-                        onBackgroundRemove={handleBackgroundRemove}
-                        onBackgroundChange={(updates) => {
-                            setBackgroundImage(prev => prev ? { ...prev, ...updates } : null);
                         }}
                     />
                 </div>

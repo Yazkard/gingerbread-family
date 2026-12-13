@@ -1,12 +1,18 @@
 import React, { useId, useRef } from 'react';
 import { useTranslation } from '../../../i18n';
-import type { BackgroundImage } from '../types';
+import type { BackgroundImage, Point2D } from '../types';
+import { PRESET_SHAPES, type PresetShapeId } from '../utils/shapes';
 import { DownloadIcon, Rosette } from '../../../components/Marks';
 import './Controls.css';
 
 interface ControlsProps {
     detailStrokeWidth: number;
     onDetailStrokeWidthChange: (width: number) => void;
+    canPickShape: boolean;
+    onPickShape: (points: Point2D[]) => void;
+    isEraseMode: boolean;
+    onEraseModeToggle: (enabled: boolean) => void;
+    canErase: boolean;
     onUndo: () => void;
     canUndo: boolean;
     onClear: () => void;
@@ -60,6 +66,11 @@ const Divider = () => (
 export const Controls: React.FC<ControlsProps> = ({
     detailStrokeWidth,
     onDetailStrokeWidthChange,
+    canPickShape,
+    onPickShape,
+    isEraseMode,
+    onEraseModeToggle,
+    canErase,
     onUndo,
     canUndo,
     onClear,
@@ -79,6 +90,20 @@ export const Controls: React.FC<ControlsProps> = ({
     return (
         <section className="controls panel" aria-labelledby="controls-heading">
             <h2 id="controls-heading">{t('controls.heading')}</h2>
+
+            {canPickShape && (
+                <>
+                    <h3>{t('controls.presetShape')}</h3>
+                    <div className="controls-pair">
+                        {(Object.keys(PRESET_SHAPES) as PresetShapeId[]).map(id => (
+                            <button key={id} type="button" className="btn btn-quiet" onClick={() => onPickShape(PRESET_SHAPES[id])}>
+                                {t(`controls.shape_${id}`)}
+                            </button>
+                        ))}
+                    </div>
+                    <Divider />
+                </>
+            )}
 
             <h3>{t('controls.backgroundPhoto')}</h3>
 
@@ -150,6 +175,16 @@ export const Controls: React.FC<ControlsProps> = ({
                     {t('controls.clearCanvas')}
                 </button>
             </div>
+
+            <button
+                type="button"
+                className="btn btn-quiet btn-block move-toggle"
+                aria-pressed={isEraseMode}
+                disabled={!canErase && !isEraseMode}
+                onClick={() => onEraseModeToggle(!isEraseMode)}
+            >
+                {isEraseMode ? t('controls.eraserOn') : t('controls.eraser')}
+            </button>
 
             <button
                 type="button"

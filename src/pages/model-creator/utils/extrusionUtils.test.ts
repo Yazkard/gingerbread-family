@@ -10,8 +10,103 @@ import {
     createExtrudedGeometry,
     createRibbonGeometry,
     createInsetFillGeometry,
+    smoothStroke,
+    distanceToSegment,
 } from './extrusionUtils';
+import { PRESET_SHAPES } from './shapes';
 import type { Point2D } from '../types';
+
+// ─── smoothStroke ───────────────────────────────────────────────────────────
+
+describe('smoothStroke', () => {
+    const zigzag: Point2D[] = Array.from({ length: 20 }, (_, i) => ({ x: i * 10, y: i % 2 === 0 ? 0 : 10 }));
+    const amplitude = (pts: Point2D[]) =>
+        Math.max(...pts.slice(2, -2).map(p => p.y)) - Math.min(...pts.slice(2, -2).map(p => p.y));
+
+    it('keeps the point count of an open path', () => {
+        expect(smoothStroke(zigzag, false)).toHaveLength(zigzag.length);
+    });
+
+    it('keeps the endpoints of an open path', () => {
+        const out = smoothStroke(zigzag, false);
+        expect(out[0]).toEqual(zigzag[0]);
+        expect(out[out.length - 1]).toEqual(zigzag[zigzag.length - 1]);
+    });
+
+    it('reduces jitter', () => {
+        expect(amplitude(smoothStroke(zigzag, false))).toBeLessThan(amplitude(zigzag));
+    });
+
+    it('keeps a closed path closed with the same point count', () => {
+        const closed = [...zigzag, { ...zigzag[0] }];
+        const out = smoothStroke(closed, true);
+        expect(out).toHaveLength(closed.length);
+        expect(out[out.length - 1]).toEqual(out[0]);
+    });
+
+    it('returns short paths unchanged', () => {
+        const two = [{ x: 0, y: 0 }, { x: 5, y: 5 }];
+        expect(smoothStroke(two, false)).toBe(two);
+    });
+});
+
+// ─── distanceToSegment ──────────────────────────────────────────────────────
+
+describe('distanceToSegment', () => {
+    const a = { x: 0, y: 0 };
+    const b = { x: 10, y: 0 };
+
+    it('is 0 for a point on the segment', () => {
+        expect(distanceToSegment({ x: 5, y: 0 }, a, b)).toBe(0);
+    });
+
+    it('is the perpendicular distance beside the segment', () => {
+        expect(distanceToSegment({ x: 5, y: 3 }, a, b)).toBe(3);
+    });
+
+    it('measures to the nearest endpoint past the end', () => {
+        expect(distanceToSegment({ x: 13, y: 4 }, a, b)).toBe(5);
+    });
+
+    it('handles a zero-length segment', () => {
+        expect(distanceToSegment({ x: 3, y: 4 }, a, a)).toBe(5);
+    });
+});
+
+// ─── PRESET_SHAPES ──────────────────────────────────────────────────────────
+
+describe('PRESET_SHAPES', () => {
+    const segmentsCross = (a: Point2D, b: Point2D, c: Point2D, d: Point2D) => {
+        const cr = (p: Point2D, q: Point2D, r: Point2D) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+        return cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0;
+    };
+
+    // Edges of the base ribbons (flange, wall, rim): if a ribbon's hole crosses its outer
+    // contour, earcut drops the hole and the ribbon becomes a solid plate.
+    it.each(Object.entries(PRESET_SHAPES))('%s gives non-crossing ribbon edges', (_, raw) => {
+        const pts = resolvePathSelfIntersections(raw.map(p => ({ x: p.x * 0.2, y: -p.y * 0.2 })));
+        for (const [inner, outer] of [[0.5, 3.5], [-0.5, 0.5], [-1.3, -0.5]]) {
+            const a = resolvePathSelfIntersections(getOffsetPoints(pts, outer));
+            const b = resolvePathSelfIntersections(getOffsetPoints(pts, inner));
+            for (let i = 0; i < a.length - 1; i++) {
+                for (let j = 0; j < b.length - 1; j++) {
+                    expect(segmentsCross(a[i], a[i + 1], b[j], b[j + 1])).toBe(false);
+                }
+            }
+        }
+    });
+
+    it.each(Object.entries(PRESET_SHAPES))('%s is closed and fits the 500px canvas', (_, pts) => {
+        expect(pts.length).toBeGreaterThan(8);
+        expect(pts[pts.length - 1]).toEqual(pts[0]);
+        for (const p of pts) {
+            expect(p.x).toBeGreaterThanOrEqual(0);
+            expect(p.x).toBeLessThanOrEqual(500);
+            expect(p.y).toBeGreaterThanOrEqual(0);
+            expect(p.y).toBeLessThanOrEqual(500);
+        }
+    });
+});
 
 // ─── isPointNear ────────────────────────────────────────────────────────────
 
@@ -213,6 +308,21 @@ describe('getOffsetPoints', () => {
         ];
         expect(getOffsetPoints(line, 1)).toHaveLength(3);
     });
+
+    it('keeps the inside corner of a sharp turn near the vertex', () => {
+        // Sharp left turn at (10,0); left offset lies inside the turn.
+        const path: Point2D[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 2 }];
+        const result = getOffsetPoints(path, 1);
+        expect(result).toHaveLength(3);
+        // Set back from the tip (never past it, no needle): clamped to 2x the offset.
+        expect(result[1].x).toBeLessThan(10);
+        expect(Math.hypot(result[1].x - 10, result[1].y)).toBeLessThanOrEqual(2 + 1e-9);
+    });
+
+    it('rounds the outside of a sharp turn', () => {
+        const path: Point2D[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 2 }];
+        expect(getOffsetPoints(path, -1).length).toBeGreaterThan(3);
+    });
 });
 
 // ─── resolvePathSelfIntersections ────────────────────────────────────────────
@@ -317,6 +427,30 @@ describe('createRibbonGeometry', () => {
         const line: Point2D[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }];
         const geo = createRibbonGeometry(line, 2, 4, 1);
         expect(geo).not.toBeNull();
+    });
+
+    // Offsets of tight concave corners used to loop and get filled as wedges
+    // (star: 5.7x the expected area, gingerbread man: 1.22x).
+    // Ribbons used by the base: outer flange (offset 2, width 3), wall (0, 1), rim (-0.9, 0.8).
+    // The rim of sharp shapes used to lose its hole and turn into a solid plate.
+    it.each(Object.entries(PRESET_SHAPES).flatMap(([name, raw]) =>
+        [[2, 3], [0, 1], [-0.9, 0.8]].map(([offset, width]) => [name, offset, width, raw] as const)
+    ))('closed ribbon around %s (offset %d) has the expected area', (_, offset, width, raw) => {
+        const pts = resolvePathSelfIntersections(raw.map(p => ({ x: p.x * 0.2, y: -p.y * 0.2 })));
+        const geo = createRibbonGeometry(pts, width, 4, offset)!;
+        const pos = geo.attributes.position;
+        let capArea = 0;
+        for (let i = 0; i < pos.count; i += 3) {
+            if (pos.getZ(i) !== 0 || pos.getZ(i + 1) !== 0 || pos.getZ(i + 2) !== 0) continue;
+            capArea += Math.abs(
+                (pos.getX(i + 1) - pos.getX(i)) * (pos.getY(i + 2) - pos.getY(i)) -
+                (pos.getX(i + 2) - pos.getX(i)) * (pos.getY(i + 1) - pos.getY(i))
+            ) / 2;
+        }
+        const perimeter = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0);
+        // Inner ribbons of sharp shapes are genuinely shorter than the outline (star rim: ~0.81).
+        expect(capArea).toBeGreaterThan(perimeter * width * 0.75);
+        expect(capArea).toBeLessThan(perimeter * width * 1.12);
     });
 });
 

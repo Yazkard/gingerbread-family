@@ -23,6 +23,10 @@
   cursor: move;
 }
 
+.board > canvas.is-erasing {
+  cursor: pointer;
+}
+
 .board-badge {
   position: absolute;
   bottom: 10px;

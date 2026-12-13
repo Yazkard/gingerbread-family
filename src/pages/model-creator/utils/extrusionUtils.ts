@@ -103,9 +103,16 @@ export function getOffsetPoints(points: Point2D[], distance: number): Point2D[] 
             // Miter calculation
             const bisector = { x: nx / nLen, y: ny / nLen };
             const cosTheta = n1.x * bisector.x + n1.y * bisector.y;
-            const miterDist = distance / cosTheta;
+            let miterDist = distance / cosTheta;
+            // Inside of the turn (left turn + left offset): a round join would swing back past
+            // the vertex, and a full miter of a near-cusp shoots out as a needle. Clamp instead;
+            // the resulting small loops are removed by resolvePathSelfIntersections.
+            const isInsideTurn = (dx1 * dy2 - dy1 * dx2) * distance > 0;
+            if (isInsideTurn) {
+                miterDist = Math.sign(miterDist) * Math.min(Math.abs(miterDist), Math.abs(distance) * miterLimit);
+            }
 
-            if (Math.abs(miterDist) > Math.abs(distance) * miterLimit) {
+            if (!isInsideTurn && Math.abs(miterDist) > Math.abs(distance) * miterLimit) {
                 // Round join: insert arc points instead of clamped miter
                 const angle0 = Math.atan2(n1.y, n1.x);
                 const angle1 = Math.atan2(n2.y, n2.x);
@@ -138,7 +145,7 @@ export function getOffsetPoints(points: Point2D[], distance: number): Point2D[] 
  */
 /**
  * Builds a single-pass stroke outline matching Canvas 2D lineCap='round' + lineJoin='round'.
- * Works for both open and closed paths.
+ * Open paths only; closed loops are handled in createRibbonGeometry.
  *
  * Algorithm:
  *  - Computes per-segment directions and left-normals.
@@ -156,10 +163,9 @@ function buildStrokeOutline(
     arcSteps: number
 ): Point2D[] {
     const n = points.length;
-    const isClosed = isPointNear(points[0], points[n - 1], 1.0);
 
     // Per-segment unit direction vectors and left-perpendicular normals
-    const segCount = isClosed ? n - 1 : n - 1;
+    const segCount = n - 1;
     const dirs: { x: number; y: number }[] = [];
     const norms: { x: number; y: number }[] = [];
     for (let i = 0; i < segCount; i++) {
@@ -267,16 +273,10 @@ function buildStrokeOutline(
         return result;
     };
 
-    // ---- Assemble the full outline ----
+    // ---- Assemble the full outline (open paths; closed loops are built in createRibbonGeometry) ----
     const outline: Point2D[] = [];
 
-    if (isClosed) {
-        // Closed loop: use getOffsetPoints (produces valid ring polygon)
-        const leftPoints = getOffsetPoints(points, rL);
-        const rightPoints = getOffsetPoints(points, rR);
-        leftPoints.forEach(p => outline.push(p));
-        for (let i = rightPoints.length - 1; i >= 0; i--) outline.push(rightPoints[i]);
-    } else {
+    {
         // Open: right-side forward → end cap → left-side backward → start cap
         const rightSide = traceSide(0, segCount - 1, -1, true);
         rightSide.forEach(p => outline.push(p));
@@ -332,6 +332,20 @@ export function createRibbonGeometry(
     if (points.length < 2) return null;
 
     const halfWidth = width / 2;
+
+    if (isPointNear(points[0], points[points.length - 1], 1.0)) {
+        // Closed loop: outer contour with a hole. Offsets of tight concave corners form
+        // small loops that earcut would fill as wedges, so they are removed first.
+        const a = resolvePathSelfIntersections(getOffsetPoints(points, offset + halfWidth));
+        const b = resolvePathSelfIntersections(getOffsetPoints(points, offset - halfWidth));
+        if (a.length < 3 || b.length < 3) return null;
+        const [outer, hole] = Math.abs(computeSignedArea(a)) >= Math.abs(computeSignedArea(b)) ? [a, b] : [b, a];
+        const toVec = (p: Point2D) => new THREE.Vector2(p.x, p.y);
+        const ringShape = new THREE.Shape(outer.map(toVec));
+        ringShape.holes.push(new THREE.Path(hole.map(toVec)));
+        return new THREE.ExtrudeGeometry(ringShape, { depth, bevelEnabled: false });
+    }
+
     const outline = buildStrokeOutline(points, halfWidth, offset, 8);
     if (outline.length < 3) return null;
 
@@ -607,6 +621,45 @@ export function smoothPathChaikin(points: Point2D[], iterations: number): Point2
     // Re-close
     pts.push({ ...pts[0] });
     return pts;
+}
+
+/**
+ * Removes hand jitter with a 3-point moving average. Keeps the point count so
+ * saved strokes don't grow. Open paths keep their endpoints; closed paths
+ * (first == last) are smoothed cyclically and re-closed.
+ */
+export function smoothStroke(points: Point2D[], closed: boolean, passes: number = 2): Point2D[] {
+    if (points.length < 3) return points;
+
+    let pts = closed && isPointNear(points[0], points[points.length - 1], 1.0)
+        ? points.slice(0, -1)
+        : [...points];
+    const n = pts.length;
+    if (n < 3) return points;
+
+    for (let pass = 0; pass < passes; pass++) {
+        const prev = pts;
+        pts = prev.map((p, i) => {
+            if (!closed && (i === 0 || i === n - 1)) return p;
+            const a = prev[(i - 1 + n) % n];
+            const b = prev[(i + 1) % n];
+            return { x: (a.x + p.x + b.x) / 3, y: (a.y + p.y + b.y) / 3 };
+        });
+    }
+
+    if (closed) pts.push({ ...pts[0] });
+    return pts;
+}
+
+/**
+ * Shortest distance from point p to segment ab.
+ */
+export function distanceToSegment(p: Point2D, a: Point2D, b: Point2D): number {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
 /**

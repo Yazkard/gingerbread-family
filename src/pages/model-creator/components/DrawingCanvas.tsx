@@ -1,8 +1,10 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { useTranslation } from '../../../i18n';
 import type { Point2D, Stroke, BackgroundImage } from '../types';
-import { isPointNear } from '../utils/extrusionUtils';
+import { distanceToSegment, smoothStroke } from '../utils/extrusionUtils';
 import './Board.css';
+
+const ERASE_HIT_PX = 12;
 
 interface DrawingCanvasProps {
     strokes: Stroke[];
@@ -12,6 +14,7 @@ interface DrawingCanvasProps {
     detailStrokeWidth: number;
     backgroundImage: BackgroundImage | null;
     isMoveMode: boolean;
+    isEraseMode: boolean;
     onBackgroundMove: (dx: number, dy: number) => void;
 }
 
@@ -23,6 +26,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     detailStrokeWidth,
     backgroundImage,
     isMoveMode,
+    isEraseMode,
     onBackgroundMove,
 }) => {
     const { t } = useTranslation();
@@ -162,7 +166,30 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
         };
     };
 
+    // Removes the detail stroke nearest to pt. The outline (index 0) is never erased:
+    // otherwise the first detail would silently become the new outline.
+    const eraseAt = (pt: Point2D) => {
+        let hit = -1;
+        let best = Infinity;
+        strokes.forEach((stroke, index) => {
+            if (index === 0) return;
+            const reach = ERASE_HIT_PX + stroke.width * 2.5; // half the drawn width (1mm = 5px)
+            for (let i = 1; i < stroke.points.length; i++) {
+                const d = distanceToSegment(pt, stroke.points[i - 1], stroke.points[i]);
+                if (d < reach && d < best) {
+                    best = d;
+                    hit = index;
+                }
+            }
+        });
+        if (hit !== -1) onStrokesChange(strokes.filter((_, i) => i !== hit));
+    };
+
     const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (isEraseMode) {
+            eraseAt(getPoint(e.clientX, e.clientY));
+            return;
+        }
         if (isMoveMode && backgroundImage) {
             setDragStart(getPoint(e.clientX, e.clientY));
             return;
@@ -195,6 +222,10 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
 
     const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
         const touch = e.touches[0];
+        if (isEraseMode) {
+            eraseAt(getPoint(touch.clientX, touch.clientY));
+            return;
+        }
         if (isMoveMode && backgroundImage) {
             setDragStart(getPoint(touch.clientX, touch.clientY));
             return;
@@ -244,20 +275,13 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
             return;
         }
 
+        const isOutline = strokes.length === 0;
         const finalPoints = [...currentStroke];
-
-        if (strokes.length === 0) {
-            const start = finalPoints[0];
-            const end = finalPoints[finalPoints.length - 1];
-            if (isPointNear(start, end, 30)) {
-                finalPoints.push({ x: start.x, y: start.y });
-            } else {
-                finalPoints.push({ x: start.x, y: start.y });
-            }
-        }
+        // The outline is always closed back to its start.
+        if (isOutline) finalPoints.push({ ...finalPoints[0] });
 
         const newStroke: Stroke = {
-            points: finalPoints,
+            points: smoothStroke(finalPoints, isOutline),
             width: strokes.length === 0 ? strokeWidth : detailStrokeWidth
         };
 
@@ -295,10 +319,12 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
                 onTouchCancel={handleTouchCancel}
-                className={isMoveMode ? 'is-moving' : undefined}
+                className={isEraseMode ? 'is-erasing' : isMoveMode ? 'is-moving' : undefined}
             />
-            <div className={`board-badge ${isMoveMode ? 'is-moving' : ''}`} aria-live="polite">
-                {isMoveMode
+            <div className={`board-badge ${isMoveMode || isEraseMode ? 'is-moving' : ''}`} aria-live="polite">
+                {isEraseMode
+                    ? t('canvas.eraseMode')
+                    : isMoveMode
                     ? t('canvas.movePhotoMode')
                     : strokes.length === 0
                         ? t('canvas.outlineMode')
