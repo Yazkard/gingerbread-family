@@ -14,6 +14,32 @@ import {
     distanceToSegment,
 } from './extrusionUtils';
 import { PRESET_SHAPES } from './shapes';
+import { heightToNormalMap } from './cookieTextures';
+
+// ─── heightToNormalMap ──────────────────────────────────────────────────────
+
+describe('heightToNormalMap', () => {
+    const size = 4;
+    const pixel = (map: Uint8ClampedArray, x: number, y: number) => Array.from(map.slice((y * size + x) * 4, (y * size + x) * 4 + 3));
+
+    it('points straight up on flat dough', () => {
+        const map = heightToNormalMap(new Float32Array(size * size).fill(1), size, 8);
+        expect(pixel(map, 1, 1)).toEqual([128, 128, 255]);
+    });
+
+    it('tilts away from a slope rising to the right (+u)', () => {
+        const h = new Float32Array(size * size).map((_, i) => (i % size) / size);
+        const [r, , b] = pixel(heightToNormalMap(h, size, 8), 1, 1);
+        expect(r).toBeLessThan(128);
+        expect(b).toBeLessThan(255);
+    });
+
+    it('tilts away from a slope rising towards the top row (+v)', () => {
+        const h = new Float32Array(size * size).map((_, i) => 1 - Math.floor(i / size) / size);
+        const [, g] = pixel(heightToNormalMap(h, size, 8), 1, 1);
+        expect(g).toBeLessThan(128);
+    });
+});
 import type { Point2D } from '../types';
 
 // ─── smoothStroke ───────────────────────────────────────────────────────────

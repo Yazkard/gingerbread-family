@@ -75,8 +75,8 @@ const SceneContent: React.FC<{
     // Cookie geometries — only computed when cookie view is active
     const cookieResult = useMemo(() => {
         if (!cookieView) return null;
-        return buildCookieGeometries(strokes, { strokeWidth });
-    }, [strokes, strokeWidth, cookieView]);
+        return buildCookieGeometries(strokes);
+    }, [strokes, cookieView]);
 
     // Keep callback in a ref so it never appears in the effect dependency array,
     // preventing the render loop: geometries change → setCurrentGeometries → App re-renders
@@ -98,12 +98,13 @@ const SceneContent: React.FC<{
 
 export const Viewer3D: React.FC<Viewer3DProps> = (props) => {
     const { t } = useTranslation();
-    const [cookieView, setCookieView] = useState(false);
+    const [cookieView, setCookieView] = useState(true);
     return (
         <div className="board">
             <Canvas
                 shadows
-                camera={{ position: [50, -50, 150], fov: 50 }}
+                // Tilted ~32° so the height and the rounded edges read at first glance
+                camera={{ position: [50, -112, 102], fov: 50 }}
                 style={{ touchAction: 'none' }}
             >
                 <ambientLight intensity={cookieView ? 0.7 : 0.5} />
