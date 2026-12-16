@@ -1,10 +1,10 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Link } from 'wouter';
 import { useTranslation } from '../../i18n';
-import { DrawingCanvas } from './components/DrawingCanvas';
+import { DrawingCanvas, type DrawingCanvasHandle } from './components/DrawingCanvas';
 import { Viewer3D } from './components/Viewer3D';
 import { Controls } from './components/Controls';
-import type { Stroke, BackgroundImage } from './types';
+import type { Stroke, BackgroundImage, DrawTool } from './types';
 import { exportTo3MF } from './utils/export3MF';
 import { saveProjectToDb, type GameProject } from '../../lib/firebase';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
@@ -37,6 +37,9 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
     const [backgroundImage, setBackgroundImage] = useState<BackgroundImage | null>(null);
     const [isMoveMode, setIsMoveMode] = useState(false);
     const [isEraseMode, setIsEraseMode] = useState(false);
+    const [drawTool, setDrawTool] = useState<DrawTool>('free');
+    const canvasRef = useRef<DrawingCanvasHandle>(null);
+    const [hasPendingNodes, setHasPendingNodes] = useState(false);
 
     // Move-photo and eraser are exclusive canvas tools.
     const toggleMoveMode = useCallback((on: boolean) => {
@@ -47,8 +50,16 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
         setIsEraseMode(on);
         if (on) setIsMoveMode(false);
     }, []);
+    // Picking a drawing tool means "draw now", so it leaves the other canvas tools.
+    const selectDrawTool = useCallback((tool: DrawTool) => {
+        setDrawTool(tool);
+        setIsMoveMode(false);
+        setIsEraseMode(false);
+    }, []);
 
+    // While a line/arc stroke is being placed, undo steps back one segment instead of a whole stroke.
     const handleUndo = useCallback(() => {
+        if (canvasRef.current?.undoNode()) return;
         setStrokes(prev => prev.slice(0, -1));
     }, []);
 
@@ -101,12 +112,12 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
         const onKeyDown = (e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
                 e.preventDefault();
-                setStrokes(prev => prev.slice(0, -1));
+                handleUndo();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, []);
+    }, [handleUndo]);
 
     const handleExport3MF = useCallback(async () => {
         if (currentGeometries.length > 0) {
@@ -198,6 +209,7 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
                 <div className="canvas-section">
                     <h2>{t('modelCreator.drawing2D')}</h2>
                     <DrawingCanvas
+                        ref={canvasRef}
                         strokes={strokes}
                         onStrokesChange={setStrokes}
                         color={color}
@@ -206,6 +218,8 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
                         backgroundImage={backgroundImage}
                         isMoveMode={isMoveMode}
                         isEraseMode={isEraseMode}
+                        drawTool={drawTool}
+                        onPendingNodesChange={setHasPendingNodes}
                         onBackgroundMove={(dx, dy) => {
                             setBackgroundImage(prev => prev ? { ...prev, x: prev.x + dx, y: prev.y + dy } : null);
                         }}
@@ -216,13 +230,15 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
                     <Controls
                         detailStrokeWidth={detailStrokeWidth}
                         onDetailStrokeWidthChange={setDetailStrokeWidth}
+                        drawTool={drawTool}
+                        onDrawToolChange={selectDrawTool}
                         canPickShape={strokes.length === 0}
                         onPickShape={(points) => setStrokes([{ points, width: strokeWidth }])}
                         isEraseMode={isEraseMode}
                         onEraseModeToggle={toggleEraseMode}
                         canErase={strokes.length > 1}
                         onUndo={handleUndo}
-                        canUndo={strokes.length > 0}
+                        canUndo={strokes.length > 0 || hasPendingNodes}
                         onClear={handleClear}
                         onExport3MF={handleExport3MF}
                         canExport={currentGeometries.length > 0}

@@ -1,6 +1,6 @@
 import React, { useId, useRef } from 'react';
 import { useTranslation } from '../../../i18n';
-import type { BackgroundImage, Point2D } from '../types';
+import type { BackgroundImage, DrawTool, Point2D } from '../types';
 import { PRESET_SHAPES, type PresetShapeId } from '../utils/shapes';
 import { DownloadIcon, Rosette } from '../../../components/Marks';
 import './Controls.css';
@@ -8,6 +8,8 @@ import './Controls.css';
 interface ControlsProps {
     detailStrokeWidth: number;
     onDetailStrokeWidthChange: (width: number) => void;
+    drawTool: DrawTool;
+    onDrawToolChange: (tool: DrawTool) => void;
     canPickShape: boolean;
     onPickShape: (points: Point2D[]) => void;
     isEraseMode: boolean;
@@ -66,6 +68,8 @@ const Divider = () => (
 export const Controls: React.FC<ControlsProps> = ({
     detailStrokeWidth,
     onDetailStrokeWidthChange,
+    drawTool,
+    onDrawToolChange,
     canPickShape,
     onPickShape,
     isEraseMode,
@@ -90,6 +94,23 @@ export const Controls: React.FC<ControlsProps> = ({
     return (
         <section className="controls panel" aria-labelledby="controls-heading">
             <h2 id="controls-heading">{t('controls.heading')}</h2>
+
+            <h3 id="draw-tool-heading">{t('controls.drawTool')}</h3>
+            <div className="controls-trio" role="group" aria-labelledby="draw-tool-heading">
+                {(['free', 'line', 'curve'] as const).map(tool => (
+                    <button
+                        key={tool}
+                        type="button"
+                        className="btn btn-quiet move-toggle"
+                        aria-pressed={drawTool === tool}
+                        onClick={() => onDrawToolChange(tool)}
+                    >
+                        {t(`controls.tool_${tool}`)}
+                    </button>
+                ))}
+            </div>
+
+            <Divider />
 
             {canPickShape && (
                 <>

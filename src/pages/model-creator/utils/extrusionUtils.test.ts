@@ -11,6 +11,7 @@ import {
     createRibbonGeometry,
     createInsetFillGeometry,
     smoothStroke,
+    pathThroughNodes,
     distanceToSegment,
 } from './extrusionUtils';
 import { PRESET_SHAPES } from './shapes';
@@ -73,6 +74,51 @@ describe('smoothStroke', () => {
     it('returns short paths unchanged', () => {
         const two = [{ x: 0, y: 0 }, { x: 5, y: 5 }];
         expect(smoothStroke(two, false)).toBe(two);
+    });
+});
+
+// ─── pathThroughNodes ───────────────────────────────────────────────────────
+
+describe('pathThroughNodes', () => {
+    const square: Point2D[] = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+    const hasNode = (pts: Point2D[], n: Point2D) => pts.some(p => isPointNear(p, n, 1e-6));
+    const curveThroughNodes = (pts: Point2D[], closed: boolean, steps?: number) =>
+        pathThroughNodes(pts, pts.map(() => true), closed, steps);
+
+    it('passes through every node of an open path', () => {
+        const out = curveThroughNodes(square, false);
+        square.forEach(n => expect(hasNode(out, n)).toBe(true));
+        expect(out[0]).toEqual(square[0]);
+        expect(out[out.length - 1]).toEqual(square[3]);
+    });
+
+    it('rounds the corners between nodes', () => {
+        const out = curveThroughNodes(square, false, 8);
+        expect(out).toHaveLength(3 * 8 + 1);
+        // midpoint of the right edge bulges outward instead of staying on x=100
+        expect(out[8 + 4].x).toBeGreaterThan(100);
+    });
+
+    it('keeps a closed path closed and passes through all nodes', () => {
+        const out = curveThroughNodes([...square, { ...square[0] }], true, 8);
+        expect(out).toHaveLength(4 * 8 + 1);
+        expect(out[out.length - 1]).toEqual(out[0]);
+        square.forEach(n => expect(hasNode(out, n)).toBe(true));
+    });
+
+    it('returns two-node paths unchanged', () => {
+        const two = square.slice(0, 2);
+        expect(curveThroughNodes(two, false)).toBe(two);
+    });
+
+    it('keeps straight segments straight and curves only the flagged ones', () => {
+        // closed square: top straight, right curved, bottom straight, left (closing) curved
+        const out = pathThroughNodes(square, [false, true, false, true], true, 8);
+        expect(out).toHaveLength(1 + 8 + 1 + 8 + 1);
+        expect(out.slice(0, 2)).toEqual(square.slice(0, 2)); // straight top: just its two corners
+        expect(out[1 + 4].x).toBeGreaterThan(100);           // right arc bulges outward
+        expect(out[1 + 8 + 1 + 4].x).toBeLessThan(0);         // closing arc bulges outward
+        expect(out[out.length - 1]).toEqual(square[0]);
     });
 });
 

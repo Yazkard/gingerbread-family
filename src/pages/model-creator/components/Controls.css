@@ -109,6 +109,18 @@
   gap: 8px;
 }
 
+/* Labels differ in length, so widths follow the text; wraps instead of overflowing on a narrow panel */
+.controls-trio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.controls-trio > .btn {
+  flex: 1 1 auto;
+  padding-inline: 0.6em;
+}
+
 .controls-export {
   min-height: 50px;
   font-size: 1.0625rem;

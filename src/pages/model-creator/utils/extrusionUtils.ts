@@ -652,6 +652,37 @@ export function smoothStroke(points: Point2D[], closed: boolean, passes: number 
 }
 
 /**
+ * Path through every node where segment i (node i → i+1, the last one wrapping back when closed)
+ * is straight or, if curved[i], a Catmull-Rom arc shaped by the neighbouring nodes.
+ * A closed path is returned with its first node repeated at the end.
+ */
+export function pathThroughNodes(points: Point2D[], curved: boolean[], closed: boolean, steps: number = 8): Point2D[] {
+    const pts = closed && points.length > 1 && isPointNear(points[0], points[points.length - 1], 1.0)
+        ? points.slice(0, -1)
+        : points;
+    const n = pts.length;
+    if (n < 3) return points;
+
+    const at = (i: number) => closed ? pts[(i + n) % n] : pts[Math.max(0, Math.min(n - 1, i))];
+    const out: Point2D[] = [];
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+        const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+        if (!curved[i]) {
+            out.push({ ...p1 });
+            continue;
+        }
+        for (let s = 0; s < steps; s++) {
+            const t = s / steps, t2 = t * t, t3 = t2 * t;
+            const c = (a: number, b: number, c: number, d: number) =>
+                0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+            out.push({ x: c(p0.x, p1.x, p2.x, p3.x), y: c(p0.y, p1.y, p2.y, p3.y) });
+        }
+    }
+    out.push({ ...(closed ? pts[0] : pts[n - 1]) });
+    return out;
+}
+
+/**
  * Shortest distance from point p to segment ab.
  */
 export function distanceToSegment(p: Point2D, a: Point2D, b: Point2D): number {

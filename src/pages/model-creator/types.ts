@@ -27,3 +27,6 @@ export interface BackgroundImage {
     scale: number;
     opacity: number;
 }
+
+/** free: freehand; line/curve: click grid nodes joined by straight segments or a smooth curve */
+export type DrawTool = 'free' | 'line' | 'curve';

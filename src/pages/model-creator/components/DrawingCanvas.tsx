@@ -1,12 +1,22 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useImperativeHandle, useState } from 'react';
 import { useTranslation } from '../../../i18n';
-import type { Point2D, Stroke, BackgroundImage } from '../types';
-import { distanceToSegment, smoothStroke } from '../utils/extrusionUtils';
+import type { Point2D, Stroke, BackgroundImage, DrawTool } from '../types';
+import { distanceToSegment, pathThroughNodes, smoothStroke } from '../utils/extrusionUtils';
 import './Board.css';
 
 const ERASE_HIT_PX = 12;
+const SNAP_PX = 25; // 5mm node spacing
+
+const snap = (p: Point2D): Point2D => ({ x: Math.round(p.x / SNAP_PX) * SNAP_PX, y: Math.round(p.y / SNAP_PX) * SNAP_PX });
+const samePoint = (a: Point2D, b: Point2D) => a.x === b.x && a.y === b.y;
+
+export interface DrawingCanvasHandle {
+    /** Removes the last segment of a line/arc stroke in progress; false when there is none. */
+    undoNode: () => boolean;
+}
 
 interface DrawingCanvasProps {
+    ref?: React.Ref<DrawingCanvasHandle>;
     strokes: Stroke[];
     onStrokesChange: (strokes: Stroke[]) => void;
     color: string;
@@ -15,10 +25,13 @@ interface DrawingCanvasProps {
     backgroundImage: BackgroundImage | null;
     isMoveMode: boolean;
     isEraseMode: boolean;
+    drawTool: DrawTool;
+    onPendingNodesChange: (pending: boolean) => void;
     onBackgroundMove: (dx: number, dy: number) => void;
 }
 
 export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
+    ref,
     strokes,
     onStrokesChange,
     color,
@@ -27,6 +40,8 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     backgroundImage,
     isMoveMode,
     isEraseMode,
+    drawTool,
+    onPendingNodesChange,
     onBackgroundMove,
 }) => {
     const { t } = useTranslation();
@@ -35,7 +50,14 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     const [currentStroke, setCurrentStroke] = useState<Point2D[]>([]);
     const [dragStart, setDragStart] = useState<Point2D | null>(null);
     const [rawLoadedBgImage, setRawLoadedBgImage] = useState<HTMLImageElement | null>(null);
+    const [hoverNode, setHoverNode] = useState<Point2D | null>(null);
     const CANVAS_SIZE = 500;
+    const [strokeTool, setStrokeTool] = useState<DrawTool>(drawTool); // tool the pending stroke was started with
+    // Node strokes: curvedSegs[i] says whether the segment from node i to i+1 is an arc,
+    // so one stroke (also the outline) can mix lines and arcs as the tool is switched.
+    const [curvedSegs, setCurvedSegs] = useState<boolean[]>([]);
+    const nodeMode = drawTool !== 'free';
+    const isOutline = strokes.length === 0;
 
     // Load background image when dataUrl changes
     const bgDataUrl = backgroundImage?.dataUrl;
@@ -98,6 +120,16 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
         ctx.strokeRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
         ctx.setLineDash([]);
 
+        // Snap nodes
+        if (nodeMode) {
+            ctx.fillStyle = token('--wood-600');
+            for (let x = 0; x <= CANVAS_SIZE; x += SNAP_PX) {
+                for (let y = 0; y <= CANVAS_SIZE; y += SNAP_PX) {
+                    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+                }
+            }
+        }
+
         // Helper to draw a stroke
         const drawStroke = (points: Point2D[], isOuter: boolean, isCurrent: boolean, width: number) => {
             if (points.length < 2) return;
@@ -128,7 +160,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
             ctx.lineJoin = 'round';
             ctx.stroke();
 
-            if (isOuter && isCurrent) {
+            if (isCurrent && (isOuter || strokeTool !== 'free')) {
                 ctx.beginPath();
                 ctx.arc(points[0].x, points[0].y, 5, 0, Math.PI * 2);
                 ctx.fillStyle = token('--juniper-500');
@@ -143,7 +175,22 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
 
         // Draw current stroke
         if (isDrawing && currentStroke.length > 0) {
-            drawStroke(currentStroke, strokes.length === 0, true, strokes.length === 0 ? 3 : detailStrokeWidth);
+            const width = isOutline ? 3 : detailStrokeWidth;
+            const preview = strokeTool === 'free'
+                ? currentStroke
+                : nodeMode && hoverNode
+                    ? pathThroughNodes([...currentStroke, hoverNode], [...curvedSegs, drawTool === 'curve'], false)
+                    : pathThroughNodes(currentStroke, curvedSegs, false);
+            drawStroke(preview, isOutline, true, width);
+        }
+
+        // Where the next node will land
+        if (nodeMode && hoverNode) {
+            ctx.beginPath();
+            ctx.arc(hoverNode.x, hoverNode.y, 6, 0, Math.PI * 2);
+            ctx.strokeStyle = token('--juniper-500');
+            ctx.lineWidth = 2;
+            ctx.stroke();
         }
 
         // Add labels
@@ -153,7 +200,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
         ctx.fillText(t('canvas.size'), CANVAS_SIZE - 6, 16);
         ctx.textAlign = 'left';
         ctx.fillText(t('canvas.size'), 6, CANVAS_SIZE - 8);
-    }, [strokes, isDrawing, currentStroke, color, detailStrokeWidth, t, backgroundImage, loadedBgImage]);
+    }, [strokes, isDrawing, currentStroke, color, detailStrokeWidth, t, backgroundImage, loadedBgImage, nodeMode, drawTool, hoverNode, isOutline, strokeTool, curvedSegs]);
 
     const getPoint = (clientX: number, clientY: number): Point2D => {
         const canvas = canvasRef.current!;
@@ -185,124 +232,118 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
         if (hit !== -1) onStrokesChange(strokes.filter((_, i) => i !== hit));
     };
 
-    const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (isEraseMode) {
-            eraseAt(getPoint(e.clientX, e.clientY));
-            return;
-        }
-        if (isMoveMode && backgroundImage) {
-            setDragStart(getPoint(e.clientX, e.clientY));
-            return;
-        }
+    const startStroke = (point: Point2D) => {
         setIsDrawing(true);
-        setCurrentStroke([getPoint(e.clientX, e.clientY)]);
+        setCurrentStroke([point]);
+        setStrokeTool(drawTool);
+        setCurvedSegs([]);
     };
 
-    const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (isMoveMode && dragStart) {
-            const pt = getPoint(e.clientX, e.clientY);
-            onBackgroundMove(pt.x - dragStart.x, pt.y - dragStart.y);
-            setDragStart(pt);
-            return;
-        }
-        if (!isDrawing) return;
-
-        const newPoint = getPoint(e.clientX, e.clientY);
-        const lastPoint = currentStroke[currentStroke.length - 1];
-
-        const dist = Math.sqrt(
-            Math.pow(newPoint.x - lastPoint.x, 2) +
-            Math.pow(newPoint.y - lastPoint.y, 2)
-        );
-
-        if (dist > 5) {
-            setCurrentStroke(prev => [...prev, newPoint]);
-        }
-    };
-
-    const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
-        const touch = e.touches[0];
-        if (isEraseMode) {
-            eraseAt(getPoint(touch.clientX, touch.clientY));
-            return;
-        }
-        if (isMoveMode && backgroundImage) {
-            setDragStart(getPoint(touch.clientX, touch.clientY));
-            return;
-        }
-        setIsDrawing(true);
-        setCurrentStroke([getPoint(touch.clientX, touch.clientY)]);
-    };
-
-    const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
-        const touch = e.touches[0];
-        if (isMoveMode && dragStart) {
-            const pt = getPoint(touch.clientX, touch.clientY);
-            onBackgroundMove(pt.x - dragStart.x, pt.y - dragStart.y);
-            setDragStart(pt);
-            return;
-        }
-        if (!isDrawing) return;
-        const newPoint = getPoint(touch.clientX, touch.clientY);
-        const lastPoint = currentStroke[currentStroke.length - 1];
-        const dist = Math.sqrt(
-            Math.pow(newPoint.x - lastPoint.x, 2) +
-            Math.pow(newPoint.y - lastPoint.y, 2)
-        );
-        if (dist > 5) {
-            setCurrentStroke(prev => [...prev, newPoint]);
-        }
-    };
-
-    const handleTouchEnd = () => {
-        if (isMoveMode) {
-            setDragStart(null);
-            return;
-        }
-        handleMouseUp();
-    };
-
-    const handleMouseUp = () => {
-        if (isMoveMode) {
-            setDragStart(null);
-            return;
-        }
-        if (!isDrawing) return;
+    const commitStroke = (points: Point2D[], closed: boolean) => {
         setIsDrawing(false);
-
-        if (currentStroke.length < 2) {
-            setCurrentStroke([]);
-            return;
-        }
-
-        const isOutline = strokes.length === 0;
-        const finalPoints = [...currentStroke];
+        setCurrentStroke([]);
         // The outline is always closed back to its start.
-        if (isOutline) finalPoints.push({ ...finalPoints[0] });
+        const close = isOutline || closed;
+        if (points.length < (close ? 3 : 2)) return;
 
-        const newStroke: Stroke = {
-            points: smoothStroke(finalPoints, isOutline),
-            width: strokes.length === 0 ? strokeWidth : detailStrokeWidth
-        };
+        const finalPoints = strokeTool === 'free'
+            ? smoothStroke(close ? [...points, { ...points[0] }] : points, isOutline)
+            // the closing segment takes the current tool, like any other new segment
+            : pathThroughNodes(points, close ? [...curvedSegs, drawTool === 'curve'] : curvedSegs, close);
 
-        onStrokesChange([...strokes, newStroke]);
-        setCurrentStroke([]);
+        onStrokesChange([...strokes, { points: finalPoints, width: isOutline ? strokeWidth : detailStrokeWidth }]);
     };
 
-    const handleTouchCancel = () => {
-        setDragStart(null);
-        setIsDrawing(false);
-        setCurrentStroke([]);
+    // Node tools: each tap places a snapped node; tapping the first node closes the shape,
+    // tapping the last one again finishes it.
+    const placeNode = (node: Point2D) => {
+        const last = currentStroke[currentStroke.length - 1];
+        if (currentStroke.length === 0) {
+            startStroke(node);
+        } else if (samePoint(node, last)) {
+            commitStroke(currentStroke, false);
+        } else if (currentStroke.length >= 3 && samePoint(node, currentStroke[0])) {
+            commitStroke(currentStroke, true);
+        } else {
+            setCurrentStroke([...currentStroke, node]);
+            setCurvedSegs([...curvedSegs, drawTool === 'curve']);
+        }
     };
 
-    const handleMouseLeave = () => {
+    const pendingNodes = isDrawing && strokeTool !== 'free';
+    useEffect(() => onPendingNodesChange(pendingNodes), [pendingNodes, onPendingNodesChange]);
+
+    useImperativeHandle(ref, () => ({
+        undoNode: () => {
+            if (!pendingNodes) return false;
+            if (currentStroke.length <= 1) {
+                setIsDrawing(false);
+                setCurrentStroke([]);
+            } else {
+                setCurrentStroke(currentStroke.slice(0, -1));
+                setCurvedSegs(curvedSegs.slice(0, -1));
+            }
+            return true;
+        },
+    }));
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const pt = getPoint(e.clientX, e.clientY);
+        if (isEraseMode) {
+            eraseAt(pt);
+            return;
+        }
+        if (isMoveMode && backgroundImage) {
+            setDragStart(pt);
+            return;
+        }
+        if (nodeMode) {
+            placeNode(snap(pt));
+            return;
+        }
+        // Switched to freehand with nodes still pending: finish them first.
+        if (isDrawing && strokeTool !== 'free') commitStroke(currentStroke, false);
+        startStroke(pt);
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const pt = getPoint(e.clientX, e.clientY);
+        if (isMoveMode && dragStart) {
+            onBackgroundMove(pt.x - dragStart.x, pt.y - dragStart.y);
+            setDragStart(pt);
+            return;
+        }
+        if (nodeMode) {
+            const node = snap(pt);
+            if (!hoverNode || !samePoint(node, hoverNode)) setHoverNode(node);
+            return;
+        }
+        if (!isDrawing || strokeTool !== 'free') return;
+
+        const lastPoint = currentStroke[currentStroke.length - 1];
+        if (Math.hypot(pt.x - lastPoint.x, pt.y - lastPoint.y) > 5) {
+            setCurrentStroke(prev => [...prev, pt]);
+        }
+    };
+
+    const handlePointerUp = () => {
         if (isMoveMode) {
             setDragStart(null);
             return;
         }
-        if (isDrawing) {
-            handleMouseUp();
-        }
+        if (isDrawing && strokeTool === 'free') commitStroke(currentStroke, false);
+    };
+
+    const handlePointerLeave = () => {
+        setHoverNode(null);
+        handlePointerUp();
+    };
+
+    const handlePointerCancel = () => {
+        setDragStart(null);
+        setHoverNode(null);
+        setIsDrawing(false);
+        setCurrentStroke([]);
     };
 
     return (
@@ -311,14 +352,11 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
                 ref={canvasRef}
                 width={CANVAS_SIZE}
                 height={CANVAS_SIZE}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseLeave}
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
-                onTouchCancel={handleTouchCancel}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerLeave={handlePointerLeave}
+                onPointerCancel={handlePointerCancel}
                 className={isEraseMode ? 'is-erasing' : isMoveMode ? 'is-moving' : undefined}
             />
             <div className={`board-badge ${isMoveMode || isEraseMode ? 'is-moving' : ''}`} aria-live="polite">
@@ -329,6 +367,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
                     : strokes.length === 0
                         ? t('canvas.outlineMode')
                         : t('canvas.detailMode')}
+                {nodeMode && !isEraseMode && !isMoveMode && ` · ${t('canvas.nodeHint')}`}
             </div>
         </div>
     );
