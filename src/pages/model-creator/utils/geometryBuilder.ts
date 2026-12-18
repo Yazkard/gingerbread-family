@@ -13,6 +13,8 @@ export interface BuildGeometriesOptions {
     innerGap: number;
 }
 
+const DETAIL_RIM_CLEARANCE = 0.2; // mm, min gap between a detail's edge and the cutting rim
+
 export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptions): { meshes: React.ReactElement[], geometries: THREE.BufferGeometry[], detailStartIndex: number } {
     if (strokes.length === 0 || strokes[0].points.length < 2) {
         return { meshes: [], geometries: [], detailStartIndex: 0 };
@@ -72,7 +74,6 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
 
     // 3. Inner Fill & Boundary (for clipping)
     const insetAmount = (sWidth / 2) + rimWidth + sInnerGap;
-    const innerFillBoundary = getOffsetPoints(basePoints, isCW ? -insetAmount : insetAmount);
 
     if (normalizedStrokes[0].points.length >= 3) {
         const fillGeo = createInsetFillGeometry(basePoints, insetAmount, sDepth);
@@ -111,7 +112,10 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
         const rawDetail = stroke.points;
         const sStrokeWidth = stroke.width;
 
-        const clippedPaths = clipPathToPolygon(rawDetail, innerFillBoundary);
+        // Clip the centreline so the round-capped edge (half width out) stays DETAIL_RIM_CLEARANCE off the rim
+        const detailInset = (sWidth / 2) + rimWidth + DETAIL_RIM_CLEARANCE + sStrokeWidth / 2;
+        const detailBoundary = getOffsetPoints(basePoints, isCW ? -detailInset : detailInset);
+        const clippedPaths = clipPathToPolygon(rawDetail, detailBoundary);
 
         clippedPaths.forEach((path, pathIndex) => {
             const ribbonGeo = createRibbonGeometry(path, sStrokeWidth, 3.0, 0);
