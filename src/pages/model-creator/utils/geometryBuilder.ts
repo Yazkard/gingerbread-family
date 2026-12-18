@@ -32,8 +32,8 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
     const sWidth = strokeWidth;
     const sOuterExp = outerExpansion;
     const sInnerGap = innerGap;
-    const sDepth = depth; // 4mm -> 4.0 units in scene
-    const rimWidth = sWidth * 0.8;
+    const sDepth = depth; // base plate thickness, 1mm = 1 unit
+    const rimWidth = sWidth * 1.2;
 
     // --- STROKE 0 (The Main Base) ---
     const basePoints = resolvePathSelfIntersections(normalizedStrokes[0].points);
@@ -58,8 +58,8 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
         }
     }
 
-    // 2. Main Wall (The drawn line - base layer)
-    const wallGeo = createRibbonGeometry(basePoints, sWidth, sDepth, 0);
+    // 2. Main Wall (The drawn line - base layer), widened inward so the cutting rim sits on it
+    const wallGeo = createRibbonGeometry(basePoints, sWidth + rimWidth, sDepth, isCW ? -rimWidth / 2 : rimWidth / 2);
     if (wallGeo) {
         wallGeo.computeVertexNormals();
         generatedGeometries.push(wallGeo);
@@ -90,7 +90,7 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
     // 4. Base Rim (Inner edge of outer base, junction of wall/flange)
     const rimOffset = (sWidth / 2) + (rimWidth / 2);
     const signedRimOffset = isCW ? -rimOffset : rimOffset;
-    const rimGeo = createRibbonGeometry(basePoints, rimWidth, 10.0, signedRimOffset);
+    const rimGeo = createRibbonGeometry(basePoints, rimWidth, 8.0, signedRimOffset);
     if (rimGeo) {
         rimGeo.computeVertexNormals();
         const rimGeoExport = rimGeo.clone();
@@ -114,7 +114,7 @@ export function buildGeometries(strokes: Stroke[], options: BuildGeometriesOptio
         const clippedPaths = clipPathToPolygon(rawDetail, innerFillBoundary);
 
         clippedPaths.forEach((path, pathIndex) => {
-            const ribbonGeo = createRibbonGeometry(path, sStrokeWidth, 4.0, 0);
+            const ribbonGeo = createRibbonGeometry(path, sStrokeWidth, 3.0, 0);
             if (ribbonGeo) {
                 ribbonGeo.computeVertexNormals();
                 const ribbonGeoExport = ribbonGeo.clone();

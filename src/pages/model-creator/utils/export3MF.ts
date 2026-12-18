@@ -219,10 +219,10 @@ export async function exportAllToZip(game: Game, gameName: string): Promise<void
       const color = project.color || '#d2691e';
       const { geometries, detailStartIndex } = buildGeometries(project.strokes, {
         color,
-        extrusionDepth: 4,
+        extrusionDepth: 2,
         strokeWidth: 1,
         outerExpansion: 3,
-        innerGap: 2
+        innerGap: 0.4
       });
 
       const blob = await generate3MFBlob(geometries, detailStartIndex, color);

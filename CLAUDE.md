@@ -39,7 +39,7 @@ Tests are in `src/**/*.test.ts`, run with Vitest (`environment: node`). Currentl
 
 **Fixed geometry constants:**
 - Canvas → 3D scale: `0.2` (500px = 100mm)
-- Extrusion depth: `4mm`, Wall width: `1mm`, Outer flange: `3mm`, Inner gap: `2mm`
+- Extrusion depth (base plate): `2mm`, Wall width: `1mm`, Outer flange: `3mm`, Inner gap: `0.4mm`
 
 **Firebase** (`src/lib/firebase.ts`):
 - Firestore stores games under `games/{gameId}` with `members[]` and `projects` map keyed by member name.

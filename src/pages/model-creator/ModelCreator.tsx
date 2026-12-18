@@ -26,11 +26,11 @@ export function ModelCreator({ currentUser, gameName, gameId, initialProject }: 
     const [isSaving, setIsSaving] = useState(false);
 
     // Geometry Settings (Fixed as requested)
-    const [extrusionDepth] = useState(4);
+    const [extrusionDepth] = useState(2); // 2mm base plate
     const [strokeWidth] = useState(1); // 1mm Wall
     const [detailStrokeWidth, setDetailStrokeWidth] = useState(1); // 1mm Default Detail
     const [outerExpansion] = useState(3); // 3mm Flange
-    const [innerGap] = useState(2); // 2mm Gap
+    const [innerGap] = useState(0.4); // 0.4mm Gap
 
     const [currentGeometries, setCurrentGeometries] = useState<THREE.BufferGeometry[]>([]);
     const [detailStartIndex, setDetailStartIndex] = useState(0);
